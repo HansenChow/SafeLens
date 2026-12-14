@@ -1,0 +1,1143 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SafeLens · 工厂视觉安全监控看板</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body {
+      background-color: #0b1120;
+      color: #e2e8f0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    }
+    .scrollbar-thin::-webkit-scrollbar {
+      width: 6px;
+    }
+    .scrollbar-thin::-webkit-scrollbar-track {
+      background: #0f172a;
+    }
+    .scrollbar-thin::-webkit-scrollbar-thumb {
+      background: #334155;
+      border-radius: 9999px;
+    }
+    @keyframes pulseDot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+    .pulse-dot {
+      animation: pulseDot 1.6s infinite;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+  <!-- Top Status Bar -->
+  <header class="border-b border-slate-800 bg-slate-900/90 backdrop-blur sticky top-0 z-30">
+    <div class="max-w-[1600px] mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-lg bg-gradient-to-br from-sky-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-sky-900/40">
+          <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+          </svg>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="text-lg font-bold tracking-tight text-white">SafeLens</h1>
+            <span class="text-xs px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30">工厂视觉安全监控</span>
+          </div>
+          <p class="text-xs text-slate-400">禁区违规追踪 · 火灾预警 · VLM 二次复核</p>
+        </div>
+      </div>
+
+      <!-- Status Indicators -->
+      <div class="flex flex-wrap items-center gap-2.5">
+        <select id="cameraSelect" class="bg-slate-800 border border-slate-700 text-slate-100 text-xs rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-sky-500">
+          <option value="cam1">cam1 · 加载中...</option>
+        </select>
+
+        <div id="rtspStatusBadge" class="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-xs">
+          <span class="w-2 h-2 rounded-full bg-slate-500"></span>
+          <span class="text-slate-300">RTSP 检测中...</span>
+        </div>
+
+        <div id="vlmStatusBadge" class="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-xs">
+          <span class="w-2 h-2 rounded-full bg-slate-500"></span>
+          <span class="text-slate-300">Ollama VLM 检测中...</span>
+        </div>
+
+        <div id="fireModeBadge" class="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800/80 border border-slate-700 text-xs text-slate-300">
+          <span>火烟检测: --</span>
+        </div>
+
+        <button
+          id="btnTestZone"
+          onclick="triggerManualTest('zone_violation')"
+          class="px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 text-xs font-medium transition flex items-center gap-1.5 disabled:opacity-50"
+          title="截取当前画面测试一次禁区违规 VLM 复核"
+        >
+          <span>测试禁区复核</span>
+        </button>
+
+        <button
+          id="btnTestFire"
+          onclick="triggerManualTest('fire')"
+          class="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold shadow-sm shadow-rose-900/40 transition flex items-center gap-1.5 disabled:opacity-50"
+        >
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M17.657 18.657A8 8 0 016.343 7.343S7 9 9 10c0-2 .5-5 2.986-7C14 5 16.09 5.777 17.656 7.343A7.975 7.975 0 0120 13a7.975 7.975 0 01-2.343 5.657z" />
+          </svg>
+          <span>手动测试火灾复核</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Toast Banner -->
+  <div id="toastContainer" class="fixed top-16 right-4 z-50 flex flex-col gap-2 max-w-md pointer-events-none"></div>
+
+  <!-- Main Workspace -->
+  <main class="flex-1 max-w-[1600px] w-full mx-auto p-4 grid grid-cols-1 lg:grid-cols-12 gap-4">
+    <!-- Left Monitoring & ROI Config Panel -->
+    <section class="lg:col-span-8 flex flex-col gap-4">
+      <!-- Video Card -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-xl">
+        <div class="px-4 py-2.5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-slate-900/70">
+          <div class="flex items-center gap-2">
+            <span class="text-sm font-semibold text-white" id="camTitle">本机测试摄像头</span>
+            <span id="camMetrics" class="text-xs text-slate-400"></span>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <select
+              id="localDeviceSelect"
+              class="hidden bg-slate-800 border border-slate-700 text-slate-200 text-xs rounded-md px-2 py-1 max-w-[180px] focus:outline-none focus:border-sky-500"
+              title="选择本机摄像头设备"
+            ></select>
+            <button
+              id="btnInitCamera"
+              onclick="initLocalCamera()"
+              class="px-3 py-1 rounded-md text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm shadow-emerald-900/40 transition flex items-center gap-1.5 disabled:opacity-50"
+              title="直接调用本机摄像头推流至 MediaMTX（无需另开终端）"
+            >
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+              </svg>
+              <span id="btnInitCameraLabel">初始化摄像头</span>
+            </button>
+            <button
+              id="btnCloseCamera"
+              onclick="closeLocalCamera()"
+              class="px-3 py-1 rounded-md text-xs font-medium bg-rose-600/20 hover:bg-rose-600/35 text-rose-300 border border-rose-500/40 transition flex items-center gap-1.5 disabled:opacity-40"
+              title="关闭本机摄像头并停止当前采集"
+            >
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" />
+              </svg>
+              <span>关闭摄像头</span>
+            </button>
+            <span class="hidden sm:inline-block h-4 w-px bg-slate-700 mx-0.5"></span>
+            <button
+              id="btnDrawToggle"
+              onclick="toggleDrawMode()"
+              class="px-3 py-1 rounded-md text-xs font-medium bg-sky-600/20 hover:bg-sky-600/35 text-sky-300 border border-sky-500/40 transition"
+            >
+              绘制新禁区
+            </button>
+            <button
+              id="btnClosePolygon"
+              onclick="finishPolygon()"
+              class="hidden px-3 py-1 rounded-md text-xs font-medium bg-emerald-600 hover:bg-emerald-500 text-white transition"
+            >
+              闭合多边形
+            </button>
+            <button
+              id="btnUndoPoint"
+              onclick="undoLastPoint()"
+              class="hidden px-2.5 py-1 rounded-md text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition"
+            >
+              撤销一点
+            </button>
+            <button
+              id="btnResetRoi"
+              onclick="resetDefaultRoi()"
+              class="px-2.5 py-1 rounded-md text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition"
+            >
+              重置默认禁区
+            </button>
+          </div>
+        </div>
+
+        <!-- Drawing Mode Tip Bar -->
+        <div id="drawTipBar" class="hidden px-4 py-2 bg-sky-950/60 border-b border-sky-800/60 text-xs text-sky-200 flex items-center justify-between gap-2">
+          <span>绘制模式：在视频画面上<strong>左键点击</strong>添加禁区顶点（至少 3 个点），<strong>右键点击</strong>或点击“闭合多边形”完成绘制，最后点击下方“保存生效”。</span>
+          <span id="pointCountLabel" class="font-mono text-sky-300 whitespace-nowrap">0 点</span>
+        </div>
+
+        <!-- Video + Canvas Overlay Container -->
+        <div class="relative bg-slate-950 flex items-center justify-center min-h-[360px] select-none">
+          <div id="videoStage" class="relative w-full">
+            <img
+              id="liveStream"
+              alt="SafeLens Live Stream"
+              class="w-full h-auto block bg-slate-950"
+              draggable="false"
+            />
+            <canvas
+              id="roiCanvas"
+              class="absolute inset-0 w-full h-full pointer-events-none"
+            ></canvas>
+          </div>
+        </div>
+      </div>
+
+      <!-- Camera Rules & Hot-Reload Editor -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 shadow-lg">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div>
+            <h2 class="text-sm font-semibold text-white">禁区规则与告警策略（热重载实时生效）</h2>
+            <p class="text-xs text-slate-400">修改禁区多边形坐标或 VLM 违规判定规则后，点击“保存生效”将即时同步至视觉引擎，无需重启容器。</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <label class="flex items-center gap-1.5 text-xs text-slate-200 bg-slate-800/70 px-2.5 py-1 rounded-lg border border-slate-700">
+              <span class="text-slate-400">禁区判定:</span>
+              <select id="roiMatchModeSelect" class="bg-slate-900 text-slate-100 text-xs rounded px-1.5 py-0.5 border border-slate-700 focus:outline-none focus:border-sky-500">
+                <option value="bbox_overlap">身体重叠（桌面近景）</option>
+                <option value="foot_point">脚底点（工厂全景）</option>
+              </select>
+            </label>
+            <label class="flex items-center gap-2 text-xs text-slate-200 cursor-pointer bg-slate-800/70 px-3 py-1.5 rounded-lg border border-slate-700">
+              <input id="chkFireDetect" type="checkbox" class="rounded accent-rose-500 w-3.5 h-3.5" checked />
+              <span>启用火灾/烟雾预警</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+          <div class="md:col-span-9">
+            <label for="violationRuleInput" class="block text-xs text-slate-400 mb-1">VLM 违规行为判定规则（violation_rule）</label>
+            <textarea
+              id="violationRuleInput"
+              rows="2"
+              class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-sky-500"
+              placeholder="例如：人员禁止在禁区内使用手机、举手攀爬或长时间滞留"
+            ></textarea>
+          </div>
+          <div class="md:col-span-3 flex flex-col gap-2">
+            <div class="text-[11px] text-slate-400 font-mono truncate" id="roiCoordSummary">禁区顶点: 4 点</div>
+            <button
+              id="btnSaveConfig"
+              onclick="saveCameraConfig()"
+              class="w-full py-2.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold shadow-sm shadow-emerald-900/40 transition disabled:opacity-50"
+            >
+              保存生效
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Alert Feed Panel -->
+    <aside class="lg:col-span-4 bg-slate-900 border border-slate-800 rounded-xl flex flex-col shadow-xl max-h-[calc(100vh-110px)]">
+      <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <h2 class="text-sm font-semibold text-white">实时告警历史</h2>
+          <span id="alertTotalBadge" class="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-mono">0</span>
+        </div>
+        <div class="flex items-center gap-1 bg-slate-950 p-0.5 rounded-lg border border-slate-800 text-xs">
+          <button onclick="setAlertFilter('')" data-filter="" class="filter-btn px-2 py-1 rounded-md bg-slate-800 text-white">全部</button>
+          <button onclick="setAlertFilter('zone_violation')" data-filter="zone_violation" class="filter-btn px-2 py-1 rounded-md text-slate-400 hover:text-white">禁区</button>
+          <button onclick="setAlertFilter('fire')" data-filter="fire" class="filter-btn px-2 py-1 rounded-md text-slate-400 hover:text-white">火灾</button>
+        </div>
+      </div>
+
+      <div id="alertList" class="flex-1 overflow-y-auto scrollbar-thin p-3 space-y-3">
+        <div class="text-center py-12 text-slate-500 text-sm">正在加载告警记录...</div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Image Lightbox Modal -->
+  <div id="imageModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4" onclick="closeModals()">
+    <div class="relative max-w-5xl w-full bg-slate-900 border border-slate-700 rounded-xl overflow-hidden shadow-2xl" onclick="event.stopPropagation()">
+      <div class="px-4 py-2.5 border-b border-slate-800 flex items-center justify-between">
+        <span id="imageModalTitle" class="text-sm font-medium text-white">告警抓拍图</span>
+        <button onclick="closeModals()" class="text-slate-400 hover:text-white text-lg px-2">&times;</button>
+      </div>
+      <div class="p-2 bg-black flex justify-center">
+        <img id="imageModalSrc" src="" alt="Alert Snapshot" class="max-h-[78vh] w-auto object-contain rounded" />
+      </div>
+    </div>
+  </div>
+
+  <!-- Video Playback Modal -->
+  <div id="videoModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4" onclick="closeModals()">
+    <div class="relative max-w-4xl w-full bg-slate-900 border border-slate-700 rounded-xl overflow-hidden shadow-2xl" onclick="event.stopPropagation()">
+      <div class="px-4 py-2.5 border-b border-slate-800 flex items-center justify-between">
+        <div>
+          <span id="videoModalTitle" class="text-sm font-semibold text-white">10 秒存证视频回放</span>
+          <p id="videoModalDesc" class="text-xs text-slate-400 mt-0.5"></p>
+        </div>
+        <button onclick="closeModals()" class="text-slate-400 hover:text-white text-lg px-2">&times;</button>
+      </div>
+      <div class="p-3 bg-black">
+        <video id="videoModalPlayer" controls autoplay playsinline class="w-full max-h-[72vh] rounded bg-black"></video>
+      </div>
+      <div class="px-4 py-2 border-t border-slate-800 flex justify-end">
+        <a id="videoDownloadLink" href="#" download class="text-xs text-sky-400 hover:text-sky-300 underline">下载 MP4 存证视频</a>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const YOLO_STREAM_HOST = `${window.location.protocol}//${window.location.hostname}:8001`;
+    const MEDIAMTX_WEBRTC_HOST = `${window.location.protocol}//${window.location.hostname}:8889`;
+    const DEFAULT_ROI = [[0.2, 0.2], [0.8, 0.2], [0.8, 0.85], [0.2, 0.85]];
+
+    let cameras = [];
+    let activeCamId = "cam1";
+    let alertFilter = "";
+    let alertsById = new Map();
+
+    // Local browser webcam -> MediaMTX WebRTC WHIP publisher state
+    let localMediaStream = null;
+    let whipPeerConnection = null;
+    let whipSessionUrl = null;
+    let isWebcamStarting = false;
+    let lastHealthCamOnline = false;
+
+    // ROI polygon state (normalized 0..1)
+    let savedPolygon = [...DEFAULT_ROI];
+    let draftPolygon = [];
+    let isDrawing = false;
+    let hasUnsavedPolygon = false;
+    let hoverPoint = null;
+
+    const liveStreamImg = document.getElementById("liveStream");
+    const roiCanvas = document.getElementById("roiCanvas");
+    const ctx = roiCanvas.getContext("2d");
+
+    function showToast(message, type = "info", durationMs = 5000) {
+      const container = document.getElementById("toastContainer");
+      const colors = {
+        success: "bg-emerald-950/95 border-emerald-500/60 text-emerald-100",
+        error: "bg-rose-950/95 border-rose-500/60 text-rose-100",
+        warning: "bg-amber-950/95 border-amber-500/60 text-amber-100",
+        info: "bg-slate-900/95 border-sky-500/60 text-slate-100",
+      };
+      const el = document.createElement("div");
+      el.className = `pointer-events-auto border rounded-lg px-4 py-3 text-xs leading-relaxed shadow-xl backdrop-blur ${colors[type] || colors.info}`;
+      el.textContent = message;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = "0";
+        el.style.transition = "opacity 300ms ease";
+        setTimeout(() => el.remove(), 300);
+      }, durationMs);
+    }
+
+    function escapeHtml(str) {
+      return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function formatTime(isoStr) {
+      if (!isoStr) return "--";
+      try {
+        const d = new Date(isoStr);
+        if (Number.isNaN(d.getTime())) return isoStr;
+        return d.toLocaleString("zh-CN", { hour12: false });
+      } catch {
+        return isoStr;
+      }
+    }
+
+    function syncCanvasSize() {
+      const w = liveStreamImg.clientWidth;
+      const h = liveStreamImg.clientHeight;
+      if (w > 0 && h > 0 && (roiCanvas.width !== w || roiCanvas.height !== h)) {
+        roiCanvas.width = w;
+        roiCanvas.height = h;
+      }
+      renderCanvas();
+    }
+
+    const resizeObserver = new ResizeObserver(() => syncCanvasSize());
+    resizeObserver.observe(liveStreamImg);
+    liveStreamImg.addEventListener("load", syncCanvasSize);
+
+    function renderCanvas() {
+      const w = roiCanvas.width;
+      const h = roiCanvas.height;
+      ctx.clearRect(0, 0, w, h);
+      if (!w || !h) return;
+
+      // Only draw client-side overlay when actively drawing or previewing unsaved edits
+      const pointsToShow = isDrawing ? draftPolygon : (hasUnsavedPolygon ? draftPolygon : []);
+      if (!pointsToShow.length) return;
+
+      ctx.save();
+      ctx.beginPath();
+      pointsToShow.forEach(([nx, ny], idx) => {
+        const px = nx * w;
+        const py = ny * h;
+        if (idx === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+
+      if (isDrawing && hoverPoint && pointsToShow.length >= 1) {
+        ctx.lineTo(hoverPoint[0] * w, hoverPoint[1] * h);
+      }
+
+      if (!isDrawing && pointsToShow.length >= 3) {
+        ctx.closePath();
+        ctx.fillStyle = "rgba(56, 189, 248, 0.22)";
+        ctx.fill();
+      } else if (isDrawing && pointsToShow.length >= 3) {
+        ctx.fillStyle = "rgba(56, 189, 248, 0.12)";
+        ctx.fill();
+      }
+
+      ctx.strokeStyle = isDrawing ? "#38bdf8" : "#22d3ee";
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash(isDrawing ? [6, 4] : []);
+      ctx.stroke();
+
+      // Draw vertex handles
+      ctx.setLineDash([]);
+      pointsToShow.forEach(([nx, ny], idx) => {
+        const px = nx * w;
+        const py = ny * h;
+        ctx.beginPath();
+        ctx.arc(px, py, 5.5, 0, Math.PI * 2);
+        ctx.fillStyle = idx === 0 ? "#facc15" : "#38bdf8";
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#0f172a";
+        ctx.stroke();
+
+        ctx.fillStyle = "#f8fafc";
+        ctx.font = "bold 11px monospace";
+        ctx.fillText(String(idx + 1), px + 8, py - 6);
+      });
+      ctx.restore();
+    }
+
+    function updateDrawUI() {
+      const btnToggle = document.getElementById("btnDrawToggle");
+      const btnClose = document.getElementById("btnClosePolygon");
+      const btnUndo = document.getElementById("btnUndoPoint");
+      const tipBar = document.getElementById("drawTipBar");
+      const countLabel = document.getElementById("pointCountLabel");
+      const summary = document.getElementById("roiCoordSummary");
+
+      if (isDrawing) {
+        roiCanvas.style.pointerEvents = "auto";
+        roiCanvas.style.cursor = "crosshair";
+        btnToggle.textContent = "取消绘制";
+        btnToggle.className = "px-3 py-1 rounded-md text-xs font-medium bg-slate-700 hover:bg-slate-600 text-slate-100 transition";
+        btnClose.classList.remove("hidden");
+        btnUndo.classList.remove("hidden");
+        tipBar.classList.remove("hidden");
+        countLabel.textContent = `${draftPolygon.length} 点`;
+      } else {
+        roiCanvas.style.pointerEvents = "none";
+        roiCanvas.style.cursor = "default";
+        btnToggle.textContent = "绘制新禁区";
+        btnToggle.className = "px-3 py-1 rounded-md text-xs font-medium bg-sky-600/20 hover:bg-sky-600/35 text-sky-300 border border-sky-500/40 transition";
+        btnClose.classList.add("hidden");
+        btnUndo.classList.add("hidden");
+        tipBar.classList.add("hidden");
+      }
+
+      const activePoly = hasUnsavedPolygon ? draftPolygon : savedPolygon;
+      summary.textContent = hasUnsavedPolygon
+        ? `待保存新禁区: ${activePoly.length} 个顶点（请点击保存生效）`
+        : `当前生效禁区: ${activePoly.length} 个顶点`;
+      renderCanvas();
+    }
+
+    function toggleDrawMode() {
+      if (!isDrawing) {
+        isDrawing = true;
+        draftPolygon = [];
+        hoverPoint = null;
+        syncCanvasSize();
+      } else {
+        isDrawing = false;
+        draftPolygon = [];
+        hoverPoint = null;
+        hasUnsavedPolygon = false;
+      }
+      updateDrawUI();
+    }
+
+    function undoLastPoint() {
+      if (isDrawing && draftPolygon.length > 0) {
+        draftPolygon.pop();
+        updateDrawUI();
+      }
+    }
+
+    function finishPolygon() {
+      if (!isDrawing) return;
+      if (draftPolygon.length < 3) {
+        showToast("多边形禁区至少需要 3 个顶点，请继续在画面上左键点击。", "warning", 3500);
+        return;
+      }
+      isDrawing = false;
+      hasUnsavedPolygon = true;
+      hoverPoint = null;
+      updateDrawUI();
+      showToast("多边形已闭合！请点击右下角“保存生效”按钮下发至视觉引擎。", "info", 4500);
+    }
+
+    function resetDefaultRoi() {
+      isDrawing = false;
+      draftPolygon = DEFAULT_ROI.map((p) => [...p]);
+      hasUnsavedPolygon = true;
+      hoverPoint = null;
+      updateDrawUI();
+      showToast("已恢复默认禁区多边形，请点击“保存生效”确认。", "info", 3500);
+    }
+
+    roiCanvas.addEventListener("click", (e) => {
+      if (!isDrawing) return;
+      const rect = roiCanvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const nx = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+      const ny = Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height));
+      draftPolygon.push([Number(nx.toFixed(4)), Number(ny.toFixed(4))]);
+      updateDrawUI();
+    });
+
+    roiCanvas.addEventListener("mousemove", (e) => {
+      if (!isDrawing) return;
+      const rect = roiCanvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const nx = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+      const ny = Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height));
+      hoverPoint = [nx, ny];
+      renderCanvas();
+    });
+
+    roiCanvas.addEventListener("contextmenu", (e) => {
+      if (!isDrawing) return;
+      e.preventDefault();
+      finishPolygon();
+    });
+
+    function updateCameraControlUI() {
+      const btnInit = document.getElementById("btnInitCamera");
+      const btnInitLabel = document.getElementById("btnInitCameraLabel");
+      const btnClose = document.getElementById("btnCloseCamera");
+      const isPublishing = Boolean(localMediaStream && whipPeerConnection);
+
+      btnInit.disabled = isWebcamStarting;
+      if (isWebcamStarting) {
+        btnInitLabel.textContent = "正在初始化...";
+        btnInit.className = "px-3 py-1 rounded-md text-xs font-semibold bg-amber-600 text-white transition flex items-center gap-1.5 opacity-80";
+      } else if (isPublishing) {
+        btnInitLabel.textContent = "重新初始化摄像头";
+        btnInit.className = "px-3 py-1 rounded-md text-xs font-medium bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 border border-emerald-500/40 transition flex items-center gap-1.5";
+      } else {
+        btnInitLabel.textContent = "初始化摄像头";
+        btnInit.className = "px-3 py-1 rounded-md text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm shadow-emerald-900/40 transition flex items-center gap-1.5";
+      }
+
+      btnClose.disabled = isWebcamStarting;
+    }
+
+    async function refreshLocalCameraDevices(activeDeviceId = "") {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+      try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const videoDevices = devices.filter((d) => d.kind === "videoinput");
+        const selectEl = document.getElementById("localDeviceSelect");
+        if (videoDevices.length <= 1) {
+          selectEl.classList.add("hidden");
+          return;
+        }
+        const prevVal = activeDeviceId || selectEl.value;
+        selectEl.innerHTML = "";
+        videoDevices.forEach((dev, idx) => {
+          const opt = document.createElement("option");
+          opt.value = dev.deviceId;
+          opt.textContent = dev.label || `摄像头 ${idx + 1}`;
+          selectEl.appendChild(opt);
+        });
+        if (prevVal && videoDevices.some((d) => d.deviceId === prevVal)) {
+          selectEl.value = prevVal;
+        }
+        selectEl.classList.remove("hidden");
+      } catch {
+        // Ignore device enumeration errors prior to permission grant
+      }
+    }
+
+    async function waitForIceGathering(pc, timeoutMs = 1500) {
+      if (pc.iceGatheringState === "complete") return;
+      await new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          pc.removeEventListener("icegatheringstatechange", onChange);
+          resolve();
+        }, timeoutMs);
+        function onChange() {
+          if (pc.iceGatheringState === "complete") {
+            clearTimeout(timer);
+            pc.removeEventListener("icegatheringstatechange", onChange);
+            resolve();
+          }
+        }
+        pc.addEventListener("icegatheringstatechange", onChange);
+      });
+    }
+
+    async function stopWhipResources(silent = false) {
+      const sessionToDelete = whipSessionUrl;
+      whipSessionUrl = null;
+
+      if (whipPeerConnection) {
+        try {
+          whipPeerConnection.onconnectionstatechange = null;
+          whipPeerConnection.oniceconnectionstatechange = null;
+          whipPeerConnection.close();
+        } catch {}
+        whipPeerConnection = null;
+      }
+
+      if (localMediaStream) {
+        localMediaStream.getTracks().forEach((t) => {
+          try { t.stop(); } catch {}
+        });
+        localMediaStream = null;
+      }
+
+      if (sessionToDelete) {
+        fetch(sessionToDelete, { method: "DELETE", keepalive: true }).catch(() => {});
+      }
+
+      updateCameraControlUI();
+      if (!silent) {
+        await pollHealth();
+      }
+    }
+
+    async function setBackendCameraEnabled(camId, enabled) {
+      const resp = await fetch(`/api/cameras/${encodeURIComponent(camId)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled }),
+      });
+      if (!resp.ok) {
+        const errData = await resp.json().catch(() => ({}));
+        throw new Error(errData.detail || `HTTP ${resp.status}`);
+      }
+      const data = await resp.json();
+      const idx = cameras.findIndex((c) => c.id === camId);
+      if (idx >= 0 && data.camera) cameras[idx] = data.camera;
+    }
+
+    async function initLocalCamera() {
+      if (isWebcamStarting) return;
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showToast("当前浏览器环境不支持网页调用摄像头，请使用 http://localhost:8000 打开或在终端运行 ./scripts/push_mac_cam.sh。", "error", 7000);
+        return;
+      }
+
+      isWebcamStarting = true;
+      updateCameraControlUI();
+
+      try {
+        // Clean up any existing browser WHIP session first
+        await stopWhipResources(true);
+
+        // Ensure backend pipeline for activeCamId is enabled
+        const cam = cameras.find((c) => c.id === activeCamId);
+        if (cam && cam.enabled === false) {
+          await setBackendCameraEnabled(activeCamId, true);
+        }
+
+        const selectEl = document.getElementById("localDeviceSelect");
+        const selectedDeviceId = !selectEl.classList.contains("hidden") ? selectEl.value : "";
+        const videoConstraints = {
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+          frameRate: { ideal: 25, max: 30 },
+        };
+        if (selectedDeviceId) {
+          videoConstraints.deviceId = { exact: selectedDeviceId };
+        }
+
+        showToast("正在请求本机摄像头权限并建立推流连接...", "info", 4000);
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: videoConstraints,
+          audio: false,
+        });
+        localMediaStream = stream;
+
+        const videoTrack = stream.getVideoTracks()[0];
+        if (!videoTrack) {
+          throw new Error("未获取到有效视频轨道");
+        }
+        await refreshLocalCameraDevices(videoTrack.getSettings().deviceId || "");
+
+        const pc = new RTCPeerConnection({ iceServers: [] });
+        whipPeerConnection = pc;
+
+        try {
+          videoTrack.contentHint = "detail";
+        } catch {}
+
+        const transceiver = pc.addTransceiver(videoTrack, { direction: "sendonly" });
+        // Lock resolution preference so Chrome WebRTC avoids mid-stream resolution oscillation
+        if (transceiver.sender && typeof transceiver.sender.getParameters === "function") {
+          try {
+            const params = transceiver.sender.getParameters();
+            params.degradationPreference = "maintain-resolution";
+            if (!params.encodings || !params.encodings.length) {
+              params.encodings = [{}];
+            }
+            params.encodings[0].maxBitrate = 2500000;
+            await transceiver.sender.setParameters(params);
+          } catch {}
+        }
+        // Prefer H.264 for best RTSP compatibility & lowest latency with OpenCV/MediaMTX
+        if (typeof transceiver.setCodecPreferences === "function" && RTCRtpReceiver.getCapabilities) {
+          const caps = RTCRtpReceiver.getCapabilities("video");
+          if (caps && Array.isArray(caps.codecs)) {
+            const h264 = caps.codecs.filter((c) => c.mimeType.toLowerCase() === "video/h264");
+            const others = caps.codecs.filter((c) => c.mimeType.toLowerCase() !== "video/h264");
+            if (h264.length > 0) {
+              try {
+                transceiver.setCodecPreferences([...h264, ...others]);
+              } catch {}
+            }
+          }
+        }
+
+        pc.onconnectionstatechange = () => {
+          if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
+            showToast("本机摄像头 WebRTC 推流连接已断开，可点击“初始化摄像头”重连。", "warning", 5000);
+            stopWhipResources(false);
+          }
+        };
+
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        await waitForIceGathering(pc, 1500);
+
+        const whipUrl = `${MEDIAMTX_WEBRTC_HOST}/${encodeURIComponent(activeCamId)}/whip`;
+        const resp = await fetch(whipUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/sdp" },
+          body: pc.localDescription.sdp,
+        });
+
+        if (!resp.ok) {
+          const errText = await resp.text().catch(() => "");
+          if (resp.status === 400 && /already/i.test(errText)) {
+            await stopWhipResources(true);
+            showToast("检测到该通道已有外部 RTSP 推流（如终端脚本）在线，已直接接入监控画面。", "info", 5000);
+            return;
+          }
+          throw new Error(`MediaMTX WHIP 握手失败 (${resp.status}): ${errText || resp.statusText}`);
+        }
+
+        const locationHeader = resp.headers.get("Location");
+        if (locationHeader) {
+          whipSessionUrl = new URL(locationHeader, MEDIAMTX_WEBRTC_HOST).toString();
+        }
+
+        const answerSdp = await resp.text();
+        await pc.setRemoteDescription({ type: "answer", sdp: answerSdp });
+
+        showToast("本机摄像头初始化成功！1～3 秒内画面将自动接入 YOLO 实时追踪与禁区监控。", "success", 5000);
+        setTimeout(() => pollHealth(), 1500);
+      } catch (err) {
+        await stopWhipResources(true);
+        const msg = err && err.name === "NotAllowedError"
+          ? "浏览器摄像头权限被拒绝，请在地址栏左侧允许本站访问摄像头后重试。"
+          : `初始化摄像头失败：${err.message || err}`;
+        showToast(msg, "error", 7000);
+      } finally {
+        isWebcamStarting = false;
+        updateCameraControlUI();
+      }
+    }
+
+    async function closeLocalCamera() {
+      const hadLocalWhip = Boolean(localMediaStream || whipPeerConnection);
+      if (hadLocalWhip) {
+        await stopWhipResources(false);
+        showToast("已关闭本机摄像头并断开推流。", "info", 4000);
+        return;
+      }
+
+      // If no browser webcam was publishing, toggle backend camera disabled to stop external RTSP pull
+      try {
+        const cam = cameras.find((c) => c.id === activeCamId);
+        if (cam && cam.enabled !== false) {
+          await setBackendCameraEnabled(activeCamId, false);
+          showToast("已关闭当前摄像头监控通道（如需恢复请点击“初始化摄像头”）。", "info", 4500);
+          await pollHealth();
+        } else {
+          showToast("摄像头当前已处于关闭状态。", "info", 3000);
+        }
+      } catch (err) {
+        showToast(`关闭摄像头失败：${err.message}`, "error");
+      }
+    }
+
+    document.getElementById("localDeviceSelect").addEventListener("change", () => {
+      if (localMediaStream && whipPeerConnection) {
+        initLocalCamera();
+      }
+    });
+
+    window.addEventListener("beforeunload", () => {
+      if (whipSessionUrl) {
+        fetch(whipSessionUrl, { method: "DELETE", keepalive: true }).catch(() => {});
+      }
+      if (localMediaStream) {
+        localMediaStream.getTracks().forEach((t) => { try { t.stop(); } catch {} });
+      }
+    });
+
+    function selectCamera(camId) {
+      activeCamId = camId;
+      const cam = cameras.find((c) => c.id === camId);
+      if (cam) {
+        document.getElementById("camTitle").textContent = `${cam.name} (${cam.id})`;
+        document.getElementById("violationRuleInput").value = cam.violation_rule || "";
+        document.getElementById("roiMatchModeSelect").value = cam.roi_match_mode || "foot_point";
+        document.getElementById("chkFireDetect").checked = cam.enable_fire_detect !== false;
+        savedPolygon = Array.isArray(cam.roi_polygon) && cam.roi_polygon.length >= 3 ? cam.roi_polygon : [...DEFAULT_ROI];
+        isDrawing = false;
+        draftPolygon = [];
+        hasUnsavedPolygon = false;
+        updateDrawUI();
+      }
+      liveStreamImg.src = `${YOLO_STREAM_HOST}/stream/${encodeURIComponent(camId)}?t=${Date.now()}`;
+    }
+
+    async function loadCameras() {
+      try {
+        const resp = await fetch("/api/cameras");
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = await resp.json();
+        cameras = data.cameras || [];
+        const selectEl = document.getElementById("cameraSelect");
+        selectEl.innerHTML = "";
+        cameras.forEach((cam) => {
+          const opt = document.createElement("option");
+          opt.value = cam.id;
+          opt.textContent = `${cam.id} · ${cam.name}`;
+          selectEl.appendChild(opt);
+        });
+        if (cameras.length > 0) {
+          if (!cameras.some((c) => c.id === activeCamId)) {
+            activeCamId = cameras[0].id;
+          }
+          selectEl.value = activeCamId;
+          selectCamera(activeCamId);
+        }
+      } catch (err) {
+        showToast(`加载摄像头配置失败：${err.message}`, "error");
+      }
+    }
+
+    document.getElementById("cameraSelect").addEventListener("change", (e) => {
+      selectCamera(e.target.value);
+    });
+
+    async function saveCameraConfig() {
+      const btn = document.getElementById("btnSaveConfig");
+      const polygonToSave = hasUnsavedPolygon && draftPolygon.length >= 3 ? draftPolygon : savedPolygon;
+      const payload = {
+        roi_polygon: polygonToSave,
+        roi_match_mode: document.getElementById("roiMatchModeSelect").value,
+        violation_rule: document.getElementById("violationRuleInput").value.trim(),
+        enable_fire_detect: document.getElementById("chkFireDetect").checked,
+      };
+
+      btn.disabled = true;
+      btn.textContent = "保存中...";
+      try {
+        const resp = await fetch(`/api/cameras/${encodeURIComponent(activeCamId)}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (!resp.ok) {
+          const errData = await resp.json().catch(() => ({}));
+          throw new Error(errData.detail || `HTTP ${resp.status}`);
+        }
+        const result = await resp.json();
+        const updated = result.camera;
+        const idx = cameras.findIndex((c) => c.id === activeCamId);
+        if (idx >= 0) cameras[idx] = updated;
+        savedPolygon = updated.roi_polygon;
+        isDrawing = false;
+        draftPolygon = [];
+        hasUnsavedPolygon = false;
+        updateDrawUI();
+        showToast("配置已保存并热重载生效！画面中的禁区多边形将在 1 秒内更新。", "success");
+      } catch (err) {
+        showToast(`保存配置失败：${err.message}`, "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "保存生效";
+      }
+    }
+
+    async function triggerManualTest(eventType) {
+      const btnFire = document.getElementById("btnTestFire");
+      const btnZone = document.getElementById("btnTestZone");
+      btnFire.disabled = true;
+      btnZone.disabled = true;
+
+      const label = eventType === "fire" ? "火灾预警" : "禁区违规";
+      showToast(`已截取当前画面，正在提交 Ollama VLM 进行「${label}」复核（首次加载模型约需数秒）...`, "info", 6000);
+
+      try {
+        const resp = await fetch(
+          `/api/trigger-test/${encodeURIComponent(activeCamId)}?event_type=${encodeURIComponent(eventType)}`,
+          { method: "POST" }
+        );
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          throw new Error(data.detail || `HTTP ${resp.status}`);
+        }
+
+        const vlm = data.vlm_result || {};
+        if (vlm.error) {
+          showToast(`VLM 复核异常：${vlm.description || vlm.error}`, "error", 8000);
+        } else if (vlm.confirmed) {
+          showToast(
+            `VLM 复核确认【${label}】（置信度 ${(vlm.confidence * 100).toFixed(0)}%）：${vlm.description}`,
+            "success",
+            8000
+          );
+          await pollAlerts();
+        } else {
+          showToast(
+            `VLM 复核完成（判定为正常/误报，未入库告警）：${vlm.description}`,
+            "warning",
+            8000
+          );
+        }
+      } catch (err) {
+        showToast(`手动测试失败：${err.message}`, "error", 7000);
+      } finally {
+        btnFire.disabled = false;
+        btnZone.disabled = false;
+      }
+    }
+
+    async function pollHealth() {
+      const rtspEl = document.getElementById("rtspStatusBadge");
+      const vlmEl = document.getElementById("vlmStatusBadge");
+      const fireModeEl = document.getElementById("fireModeBadge");
+      const metricsEl = document.getElementById("camMetrics");
+
+      try {
+        const resp = await fetch("/api/health");
+        const data = await resp.json();
+        const yw = data.yolo_worker || {};
+        const vlm = data.vlm || {};
+        const camStatus = (yw.cameras || []).find((c) => c.id === activeCamId);
+
+        if (!yw.reachable) {
+          rtspEl.innerHTML = `<span class="w-2 h-2 rounded-full bg-rose-500"></span><span class="text-rose-300">YOLO Worker 离线</span>`;
+          metricsEl.textContent = "";
+        } else if (camStatus && camStatus.online) {
+          rtspEl.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400 pulse-dot"></span><span class="text-emerald-300">RTSP 在线 · ${camStatus.stream_fps} FPS</span>`;
+          metricsEl.textContent = `推理 ${camStatus.detect_fps} FPS · 画面人数 ${camStatus.person_count} · 禁区内 ${camStatus.in_roi_count}`;
+        } else {
+          rtspEl.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-400"></span><span class="text-amber-300">RTSP 等待推流</span>`;
+          metricsEl.textContent = "等待 ./scripts/push_mac_cam.sh 推流";
+        }
+
+        if (yw.reachable) {
+          const fmText = yw.fire_mode === "custom_model" ? "自定义权重" : "启发式+VLM";
+          fireModeEl.innerHTML = `<span class="text-slate-400">火烟模式:</span><span class="text-sky-300 font-medium">${fmText}</span>`;
+        }
+
+        if (!vlm.enabled) {
+          vlmEl.innerHTML = `<span class="w-2 h-2 rounded-full bg-slate-400"></span><span class="text-slate-300">VLM 已关闭</span>`;
+        } else if (vlm.reachable && vlm.model_ready) {
+          vlmEl.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400"></span><span class="text-emerald-300">Ollama 就绪 · ${escapeHtml(vlm.configured_model)}</span>`;
+        } else if (vlm.reachable) {
+          vlmEl.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-400"></span><span class="text-amber-300">Ollama 在线 · 缺少 ${escapeHtml(vlm.configured_model)}</span>`;
+        } else {
+          vlmEl.innerHTML = `<span class="w-2 h-2 rounded-full bg-rose-500"></span><span class="text-rose-300">Ollama 未连接</span>`;
+        }
+      } catch {
+        rtspEl.innerHTML = `<span class="w-2 h-2 rounded-full bg-rose-500"></span><span class="text-rose-300">服务连接异常</span>`;
+      }
+    }
+
+    function setAlertFilter(filterVal) {
+      alertFilter = filterVal;
+      document.querySelectorAll(".filter-btn").forEach((btn) => {
+        const active = btn.dataset.filter === filterVal;
+        btn.className = active
+          ? "filter-btn px-2 py-1 rounded-md bg-slate-800 text-white font-medium"
+          : "filter-btn px-2 py-1 rounded-md text-slate-400 hover:text-white";
+      });
+      pollAlerts();
+    }
+
+    async function pollAlerts() {
+      const listEl = document.getElementById("alertList");
+      const totalEl = document.getElementById("alertTotalBadge");
+      try {
+        const params = new URLSearchParams({ page: "1", page_size: "25" });
+        if (alertFilter) params.set("event_type", alertFilter);
+
+        const resp = await fetch(`/api/alerts?${params.toString()}`);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = await resp.json();
+        const items = data.items || [];
+        totalEl.textContent = String(data.total ?? items.length);
+
+        if (!items.length) {
+          listEl.innerHTML = `
+            <div class="text-center py-14 px-4">
+              <div class="w-11 h-11 rounded-full bg-slate-800/80 mx-auto mb-3 flex items-center justify-center text-slate-500">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+                </svg>
+              </div>
+              <p class="text-sm text-slate-300 font-medium">暂无安全告警</p>
+              <p class="text-xs text-slate-500 mt-1">进入禁区停留超阈值或点击“手动测试火灾复核”即可验证告警入库与视频存证。</p>
+            </div>`;
+          return;
+        }
+
+        alertsById = new Map();
+        items.forEach((item) => alertsById.set(item.id, item));
+
+        listEl.innerHTML = items.map((item) => {
+          const isFire = item.event_type === "fire";
+          const badgeClass = isFire
+            ? "bg-rose-500/20 text-rose-300 border border-rose-500/40"
+            : "bg-amber-500/20 text-amber-300 border border-amber-500/40";
+          const badgeLabel = isFire ? "火灾预警" : "禁区违规";
+          const confPct = `${Math.round((item.confidence || 0) * 100)}%`;
+          const safeDesc = escapeHtml(item.description);
+          const safeCam = escapeHtml(item.camera_name || item.camera_id);
+          const safeImg = escapeHtml(item.image_path || "");
+          const hasVid = Boolean(item.video_path);
+          const timeStr = escapeHtml(formatTime(item.created_at));
+          const aid = Number(item.id);
+
+          return `
+            <article class="bg-slate-950/90 border border-slate-800 hover:border-slate-700 rounded-lg p-3 transition">
+              <div class="flex items-center justify-between gap-2 mb-2">
+                <div class="flex items-center gap-2">
+                  <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full ${badgeClass}">${badgeLabel}</span>
+                  <span class="text-[11px] font-mono text-slate-400">置信度 ${confPct}</span>
+                </div>
+                <span class="text-[11px] text-slate-400 font-mono">${timeStr}</span>
+              </div>
+
+              <p class="text-xs text-slate-200 leading-relaxed mb-2.5">${safeDesc}</p>
+
+              <div class="flex items-center gap-2.5">
+                ${safeImg ? `
+                  <button
+                    onclick="openAlertImage(${aid})"
+                    class="relative group shrink-0 w-24 h-14 rounded overflow-hidden border border-slate-700 bg-black"
+                    title="点击放大查看抓拍图"
+                  >
+                    <img src="${safeImg}" alt="抓拍图" class="w-full h-full object-cover group-hover:scale-105 transition" />
+                  </button>
+                ` : ""}
+                <div class="flex-1 min-w-0 flex flex-col justify-between gap-1.5">
+                  <div class="text-[11px] text-slate-400 truncate">${safeCam}</div>
+                  <div class="flex items-center gap-2">
+                    ${safeImg ? `
+                      <button
+                        onclick="openAlertImage(${aid})"
+                        class="text-[11px] px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition"
+                      >
+                        查看抓拍
+                      </button>
+                    ` : ""}
+                    ${hasVid ? `
+                      <button
+                        onclick="openAlertVideo(${aid})"
+                        class="text-[11px] px-2 py-1 rounded bg-sky-600/20 hover:bg-sky-600/35 text-sky-300 border border-sky-500/40 transition"
+                      >
+                        回放存证视频
+                      </button>
+                    ` : `<span class="text-[11px] text-slate-500">无视频存证</span>`}
+                  </div>
+                </div>
+              </div>
+            </article>
+          `;
+        }).join("");
+      } catch (err) {
+        listEl.innerHTML = `<div class="text-center py-8 text-rose-400 text-xs">获取告警列表失败：${escapeHtml(err.message)}</div>`;
+      }
+    }
+
+    function openAlertImage(alertId) {
+      const item = alertsById.get(alertId);
+      if (!item || !item.image_path) return;
+      const label = item.event_type === "fire" ? "火灾预警" : "禁区违规";
+      openImageModal(item.image_path, `${label} · ${formatTime(item.created_at)}`);
+    }
+
+    function openAlertVideo(alertId) {
+      const item = alertsById.get(alertId);
+      if (!item || !item.video_path) return;
+      const label = item.event_type === "fire" ? "火灾预警" : "禁区违规";
+      openVideoModal(item.video_path, `${label} · ${formatTime(item.created_at)}`, item.description || "");
+    }
+
+    function openImageModal(src, title) {
+      document.getElementById("imageModalTitle").textContent = title;
+      document.getElementById("imageModalSrc").src = src;
+      document.getElementById("imageModal").classList.remove("hidden");
+    }
+
+    function openVideoModal(src, title, desc) {
+      document.getElementById("videoModalTitle").textContent = title;
+      document.getElementById("videoModalDesc").textContent = desc;
+      const player = document.getElementById("videoModalPlayer");
+      player.src = src;
+      document.getElementById("videoDownloadLink").href = src;
+      document.getElementById("videoModal").classList.remove("hidden");
+      player.play().catch(() => {});
+    }
+
+    function closeModals() {
+      document.getElementById("imageModal").classList.add("hidden");
+      document.getElementById("videoModal").classList.add("hidden");
+      const player = document.getElementById("videoModalPlayer");
+      player.pause();
+      player.removeAttribute("src");
+      player.load();
+    }
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeModals();
+    });
+
+    // Boot
+    (async function init() {
+      updateCameraControlUI();
+      await loadCameras();
+      await Promise.all([pollHealth(), pollAlerts()]);
+      setInterval(pollHealth, 3000);
+      setInterval(pollAlerts, 3000);
+    })();
+  </script>
+</body>
+</html>

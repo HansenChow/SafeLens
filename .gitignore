@@ -1,0 +1,34 @@
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+
+# Model weights (auto-downloaded on first run or supplied by user)
+models/*.pt
+models/*.pth
+models/*.onnx
+models/*.engine
+models/.ultralytics/
+
+# Runtime alert database, snapshots, and evidence video clips (privacy protection)
+storage/*.db
+storage/*.db-shm
+storage/*.db-wal
+storage/alerts/*
+!storage/alerts/.gitkeep
+
+# Python & IDE caches
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.wheels/
+
+# macOS & editor files
+.DS_Store
+.vscode/
+.idea/
+*.log

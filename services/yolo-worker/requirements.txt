@@ -1,0 +1,11 @@
+fastapi==0.115.6
+uvicorn[standard]==0.32.1
+httpx==0.28.1
+numpy>=1.26.4,<2.0.0
+opencv-python-headless==4.10.0.84
+av>=13.0.0
+shapely==2.0.6
+ultralytics==8.3.40
+lap>=0.5.12
+pydantic==2.10.3
+python-dotenv==1.0.1

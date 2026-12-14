@@ -1,0 +1,14 @@
+{
+  "cameras": [
+    {
+      "id": "cam1",
+      "name": "本机测试摄像头（模拟车间禁区）",
+      "rtsp_url": "rtsp://mediamtx:8554/cam1",
+      "enabled": true,
+      "roi_polygon": [[0.2, 0.2], [0.8, 0.2], [0.8, 0.85], [0.2, 0.85]],
+      "roi_match_mode": "bbox_overlap",
+      "violation_rule": "人员禁止在禁区内使用手机、抽烟、举手攀爬或长时间滞留",
+      "enable_fire_detect": true
+    }
+  ]
+}

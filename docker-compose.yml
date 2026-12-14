@@ -1,0 +1,70 @@
+services:
+  mediamtx:
+    image: bluenviron/mediamtx:latest
+    container_name: safelens-mediamtx
+    restart: unless-stopped
+    ports:
+      - "8554:8554"
+      - "8888:8888"
+      - "8889:8889"
+      - "8189:8189/udp"
+      - "8189:8189/tcp"
+    volumes:
+      - ./config/mediamtx.yml:/mediamtx.yml:ro
+    networks:
+      - safelens-net
+
+  alert-api:
+    build:
+      context: ./services/alert-api
+      dockerfile: Dockerfile
+    container_name: safelens-alert-api
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      - TZ=Asia/Shanghai
+      - CONFIG_PATH=/app/config/cameras.json
+      - STORAGE_DIR=/app/storage
+      - DB_PATH=/app/storage/alerts.db
+      - YOLO_WORKER_URL=http://yolo-worker:8001
+    volumes:
+      - ./config:/app/config
+      - ./storage:/app/storage
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - safelens-net
+
+  yolo-worker:
+    build:
+      context: ./services/yolo-worker
+      dockerfile: Dockerfile
+    container_name: safelens-yolo-worker
+    restart: unless-stopped
+    ports:
+      - "8001:8001"
+    env_file:
+      - .env
+    environment:
+      - TZ=Asia/Shanghai
+      - CONFIG_PATH=/app/config/cameras.json
+      - STORAGE_DIR=/app/storage/alerts
+      - ALERT_API_URL=http://alert-api:8000
+    volumes:
+      - ./config:/app/config
+      - ./models:/app/models
+      - ./storage:/app/storage
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      - mediamtx
+      - alert-api
+    networks:
+      - safelens-net
+
+networks:
+  safelens-net:
+    driver: bridge
